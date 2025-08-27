@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Expense Tracker (Static)</title>
+  <meta name="description" content="Simple expense tracker that runs 100% in the browser. Netlify-ready." />
+  <style>
+    /* Minimal, app-like styling */
+    :root { --bg:#0b1020; --panel:#111735; --muted:#9aa0b4; --text:#f4f6ff; --accent:#6aa1ff; --red:#ff6b6b; --green:#3ddc97; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; background: var(--bg); color: var(--text); }
+    .container { max-width: 900px; margin: 24px auto; padding: 16px; }
+    .card { background: var(--panel); border-radius: 16px; padding: 16px; box-shadow: 0 10px 28px rgba(0,0,0,.25); }
+    h1 { font-size: 22px; margin: 0 0 10px; }
+    .row { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 720px) { .row { grid-template-columns: 1fr 1fr; } }
+    label { font-size: 12px; color: var(--muted); display:block; margin-bottom:6px; }
+    input, select { width: 100%; padding: 12px; border-radius: 12px; border: 1px solid #2a3156; background: #0e1533; color: var(--text); }
+    button { padding: 12px 14px; border-radius: 12px; border: 0; background: var(--accent); color: white; cursor: pointer; font-weight: 600; }
+    button.subtle { background: #24305e; }
+    button.danger { background: var(--red); }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; margin-top: 10px; }
+    .summary { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin: 12px 0; }
+    .pill { background:#0d1430; border:1px solid #28315a; padding:10px; border-radius:12px; text-align:center; }
+    .pill .label { font-size:11px; color: var(--muted); }
+    .pill .value { font-size:18px; margin-top:4px; font-weight:700; }
+    .value.positive { color: var(--green); }
+    .value.negative { color: var(--red); }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { padding: 12px; border-bottom: 1px solid #27305a; text-align: left; font-size: 14px; }
+    th { color: var(--muted); font-weight: 600; }
+    tr:hover td { background: rgba(255,255,255,0.02); }
+    .right { text-align: right; }
+    .empty { color: var(--muted); font-style: italic; padding: 16px 0; }
+    .footer { margin-top: 32px; text-align:center; color: var(--muted); font-size:12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>Expense Tracker</h1>
+      <div class="row">
+        <div>
+          <label>Description</label>
+          <input id="desc" placeholder="e.g., Groceries" />
+        </div>
+        <div>
+          <label>Amount (use - for expense, + for income)</label>
+          <input id="amount" type="number" step="0.01" placeholder="-1200.00" />
+        </div>
+        <div>
+          <label>Category</label>
+          <input id="category" placeholder="e.g., Food" />
+        </div>
+        <div>
+          <label>Date</label>
+          <input id="date" type="date" />
+        </div>
+      </div>
+      <div class="toolbar">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="add">Add</button>
+          <button id="clear" class="danger">Clear All</button>
+          <button id="export" class="subtle">Export JSON</button>
+          <label for="importFile" class="subtle" style="display:inline-block; padding:12px 14px; cursor:pointer;">Import JSON</label>
+          <input id="importFile" type="file" accept="application/json" style="display:none;" />
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input id="search" placeholder="Search…" />
+          <select id="filterCat">
+            <option value="">All Categories</option>
+          </select>
+          <select id="sort">
+            <option value="date_desc">Newest</option>
+            <option value="date_asc">Oldest</option>
+            <option value="amount_desc">Amount ↓</option>
+            <option value="amount_asc">Amount ↑</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="summary">
+        <div class="pill">
+          <div class="label">Income</div>
+          <div id="sumIncome" class="value positive">0</div>
+        </div>
+        <div class="pill">
+          <div class="label">Expenses</div>
+          <div id="sumExpense" class="value negative">0</div>
+        </div>
+        <div class="pill">
+          <div class="label">Balance</div>
+          <div id="sumBalance" class="value">0</div>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Description</th>
+            <th>Category</th>
+            <th class="right">Amount</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div id="empty" class="empty" style="display:none;">No entries yet.</div>
+    </div>
+
+    <div class="footer">Local data only (saved in your browser). No server needed. Netlify-ready.</div>
+  </div>
+
+  <script>
+    // --- Storage helpers ---
+    const KEY = "etx.v1";
+    const $ = (id) => document.getElementById(id);
+    const fmt = (n) => (Math.round(n * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    function load() {
+      try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
+    }
+    function save(items) { localStorage.setItem(KEY, JSON.stringify(items)); }
+    function uid() { return Math.random().toString(36).slice(2, 9); }
+
+    // --- State ---
+    let items = load();
+    let search = "";
+    let filterCat = "";
+    let sort = "date_desc";
+
+    // --- Elements ---
+    const rows = $("rows");
+    const empty = $("empty");
+    const sumIncome = $("sumIncome");
+    const sumExpense = $("sumExpense");
+    const sumBalance = $("sumBalance");
+    const desc = $("desc");
+    const amount = $("amount");
+    const category = $("category");
+    const date = $("date");
+    const addBtn = $("add");
+    const clearBtn = $("clear");
+    const exportBtn = $("export");
+    const importFile = $("importFile");
+    const searchInput = $("search");
+    const filterCatSel = $("filterCat");
+    const sortSel = $("sort");
+
+    // Set default date = today
+    date.valueAsDate = new Date();
+
+    function categories() {
+      const set = new Set(items.map(x => x.category).filter(Boolean));
+      return Array.from(set).sort();
+    }
+
+    function refreshCategoryFilter() {
+      const cats = categories();
+      const current = filterCatSel.value;
+      filterCatSel.innerHTML = '<option value="">All Categories</option>' + cats.map(c => `<option ${c===current?'selected':''} value="${c}">${c}</option>`).join("");
+    }
+
+    function applyFilters(list) {
+      let out = list;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        out = out.filter(x => (x.desc||'').toLowerCase().includes(q) || (x.category||'').toLowerCase().includes(q));
+      }
+      if (filterCat) out = out.filter(x => x.category === filterCat);
+      switch (sort) {
+        case "date_asc": out.sort((a,b)=> new Date(a.date)-new Date(b.date)); break;
+        case "amount_desc": out.sort((a,b)=> b.amount-a.amount); break;
+        case "amount_asc": out.sort((a,b)=> a.amount-b.amount); break;
+        default: out.sort((a,b)=> new Date(b.date)-new Date(a.date));
+      }
+      return out;
+    }
+
+    function render() {
+      const list = applyFilters([...items]);
+      rows.innerHTML = "";
+      if (!list.length) {
+        empty.style.display = "block";
+      } else {
+        empty.style.display = "none";
+      }
+      let income = 0, expense = 0;
+      for (const x of list) {
+        if (x.amount >= 0) income += x.amount; else expense += Math.abs(x.amount);
+        const tr = document.createElement("tr");
+        tr.innerHTML = \`
+          <td>\${x.date}</td>
+          <td>\${x.desc || ""}</td>
+          <td>\${x.category || ""}</td>
+          <td class="right">\${fmt(x.amount)}</td>
+          <td class="right">
+            <button class="subtle" data-edit="\${x.id}">Edit</button>
+            <button class="danger" data-del="\${x.id}">Delete</button>
+          </td>\`;
+        rows.appendChild(tr);
+      }
+      sumIncome.textContent = fmt(income);
+      sumExpense.textContent = fmt(expense);
+      sumBalance.textContent = fmt(income - expense);
+
+      // wire buttons
+      rows.querySelectorAll("button[data-del]").forEach(btn=>{
+        btn.onclick = () => {
+          const id = btn.getAttribute("data-del");
+          items = items.filter(x => x.id !== id);
+          save(items);
+          render();
+          refreshCategoryFilter();
+        };
+      });
+      rows.querySelectorAll("button[data-edit]").forEach(btn=>{
+        btn.onclick = () => {
+          const id = btn.getAttribute("data-edit");
+          const x = items.find(y => y.id === id);
+          if (!x) return;
+          const nd = prompt("Description", x.desc || "");
+          if (nd === null) return;
+          const na = Number(prompt("Amount (use - for expense, + for income)", x.amount));
+          if (Number.isNaN(na)) return;
+          const nc = prompt("Category", x.category || "");
+          const dt = prompt("Date (YYYY-MM-DD)", x.date || "");
+          x.desc = nd; x.amount = na; x.category = nc; x.date = dt;
+          save(items); render(); refreshCategoryFilter();
+        };
+      });
+    }
+
+    addBtn.onclick = () => {
+      const a = Number(amount.value);
+      if (Number.isNaN(a) || !date.value) { alert("Enter amount and date."); return; }
+      const obj = { id: uid(), desc: desc.value.trim(), amount: a, category: category.value.trim(), date: date.value };
+      items.push(obj);
+      save(items);
+      desc.value = ""; amount.value = ""; category.value = "";
+      render(); refreshCategoryFilter();
+    };
+
+    clearBtn.onclick = () => {
+      if (confirm("Delete all entries?")) {
+        items = []; save(items); render(); refreshCategoryFilter();
+      }
+    };
+
+    exportBtn.onclick = () => {
+      const blob = new Blob([JSON.stringify(items, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "expenses.json"; a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    importFile.onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const txt = await f.text();
+      try {
+        const arr = JSON.parse(txt);
+        if (Array.isArray(arr)) { items = arr; save(items); render(); refreshCategoryFilter(); }
+        else alert("Invalid JSON");
+      } catch { alert("Invalid JSON"); }
+      importFile.value = "";
+    };
+
+    searchInput.oninput = () => { search = searchInput.value; render(); };
+    filterCatSel.onchange = () => { filterCat = filterCatSel.value; render(); };
+    sortSel.onchange = () => { sort = sortSel.value; render(); };
+
+    // initial paint
+    render(); refreshCategoryFilter();
+  </script>
+</body>
+</html>
